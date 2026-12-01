@@ -12,10 +12,12 @@ venv/
 env/
 
 # Editor / OS noise
-.vscode/
+.vscode/*
+!.vscode/launch.json
 .idea/
 .DS_Store
 
 # Others
 workspace/
 .rag_index
+az-login.ps1
