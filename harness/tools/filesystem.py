@@ -29,7 +29,7 @@ def _resolve_path(path: str) -> Path:
 def read(path: str) -> str:
     """Read the contents of a file from the workspace, by path."""
     # Resolve safely, then read the file's text content in one call.
-    return _resolve_path(path).read_text()
+    return _resolve_path(path).read_text(encoding="utf-8")
 
 
 @tool
@@ -53,7 +53,7 @@ def write(path: str, content: str) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
 
     # Step 3: write the content (overwrites if the file exists).
-    target.write_text(content)
+    target.write_text(content, encoding="utf-8")
 
     # Step 4: return a structured confirmation the model can verify against.
     return f"wrote {len(content)} bytes to {path}"

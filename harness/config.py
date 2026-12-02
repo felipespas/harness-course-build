@@ -105,7 +105,7 @@ RAG_INDEX_PATH: str = ".rag_index"
 
 # OpenAI's embedding model. text-embedding-3-small is cheap
 # (~$0.02 per 1M tokens) and good enough for most retrieval tasks.
-RAG_EMBEDDING_MODEL: str = "text-embedding-3-small"
+RAG_EMBEDDING_MODEL: str = "text-embedding-ada-002"
 
 # Target chunk size in tokens (approximate). Balances retrieval precision
 # (smaller = more precise hits) against context per hit (larger = more
@@ -150,7 +150,7 @@ COMPACTION_KEEP_RECENT: int = 3
 # and a low threshold offloads all of them; bash outputs are more
 # variable and a lower threshold makes sense. Same code shape — just
 # a lookup table instead of one constant.
-OFFLOAD_THRESHOLD_TOKENS: int = 1_000
+OFFLOAD_THRESHOLD_TOKENS: int = 500
 
 # When an output IS offloaded, keep this many tokens at the start and
 # at the end. Head + tail captures the case where value lives at
