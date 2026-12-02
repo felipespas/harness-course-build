@@ -9,6 +9,7 @@ from pathlib import Path
 
 import chromadb
 from openai import OpenAI
+from harness.azure_client import azure_configured, create_azure_client
 
 from harness.config import (
     RAG_CORPUS_PATH,
@@ -93,7 +94,9 @@ def _chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     return final_chunks
 
 
-def _embed_texts(client: OpenAI, texts: list[str]) -> list[list[float]]:
+def _embed_texts(
+    client: OpenAI, texts: list[str], model: str = RAG_EMBEDDING_MODEL
+) -> list[list[float]]:
     """Embed a batch of texts via the OpenAI embeddings API.
 
     Batched in a single API call to reduce round-trips. The embeddings
@@ -101,7 +104,7 @@ def _embed_texts(client: OpenAI, texts: list[str]) -> list[list[float]]:
     one batch (adjust for larger corpora).
     """
     response = client.embeddings.create(
-        model=RAG_EMBEDDING_MODEL,
+        model=model,
         input=texts,
     )
     return [item.embedding for item in response.data]
@@ -125,10 +128,15 @@ def build_index() -> None:
             f"Create it or set RAG_CORPUS_PATH in config.py."
         )
 
-    # Step 2: validate the API key up front — no point starting a long
+    # Step 2: validate authentication up front — no point starting a long
     # indexing job just to fail on the first embed call.
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise RuntimeError("OPENAI_API_KEY is not set in the environment.")
+    if azure_configured():
+        client, embedding_model = create_azure_client("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
+    else:
+        if not os.environ.get("OPENAI_API_KEY"):
+            raise RuntimeError("OPENAI_API_KEY is not set in the environment.")
+        client = OpenAI()
+        embedding_model = RAG_EMBEDDING_MODEL
 
     # Step 3: find the corpus files.
     files = _find_corpus_files(corpus_dir)
@@ -154,9 +162,8 @@ def build_index() -> None:
     print(f"Chunked into {len(all_chunks)} chunks")
 
     # Step 5: embed all chunks in one API call.
-    print(f"Embedding via {RAG_EMBEDDING_MODEL}...")
-    client = OpenAI()
-    embeddings = _embed_texts(client, all_chunks)
+    print(f"Embedding via {embedding_model}...")
+    embeddings = _embed_texts(client, all_chunks, embedding_model)
 
     # Step 6: reset the ChromaDB collection and write chunks + embeddings.
     # Reset (rather than upsert) guarantees a clean rebuild.

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import chromadb
 from openai import OpenAI
+from harness.azure_client import azure_configured, create_azure_client
 
 from harness.tools.registry import tool
 from harness.config import (
@@ -81,7 +82,7 @@ def recall(query: str, max_results: int = None) -> str:
 
     # Step 2: check the API key. Fail fast with a clear message.
     api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
+    if not azure_configured() and not api_key:
         return "[recall error] OPENAI_API_KEY is not set."
 
     # Step 3: open the ChromaDB collection. If the index doesn't exist,
@@ -106,9 +107,13 @@ def recall(query: str, max_results: int = None) -> str:
     # Step 4: embed the query using the same model as the corpus.
     # Using different models here would produce garbage results.
     try:
-        client = OpenAI()
+        if azure_configured():
+            client, embedding_model = create_azure_client("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
+        else:
+            client = OpenAI()
+            embedding_model = RAG_EMBEDDING_MODEL
         embed_response = client.embeddings.create(
-            model=RAG_EMBEDDING_MODEL,
+            model=embedding_model,
             input=[query],
         )
         query_embedding = embed_response.data[0].embedding

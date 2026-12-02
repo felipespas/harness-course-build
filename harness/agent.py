@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from dotenv import load_dotenv
 from openai import OpenAI
+from harness.azure_client import azure_configured, create_azure_client
 
 from harness.tools import registry
 from harness.config import MODEL, STEP_BUDGET, COMPACTION_THRESHOLD, COMPACTION_KEEP_RECENT
@@ -19,9 +20,12 @@ from harness.context import Compactor
 
 load_dotenv()
 
-# Decide which backend to use based on which key is set in .env.
+# Azure settings take precedence; otherwise keep the original backends.
 # This is a configuration-time choice — change .env, not code.
-if os.getenv("KIMI_API_KEY"):
+if azure_configured():
+    client, MODEL = create_azure_client("AZURE_OPENAI_DEPLOYMENT")
+    EXTRA_BODY = {}
+elif os.getenv("KIMI_API_KEY"):
     
     client = OpenAI(
         api_key=os.getenv("KIMI_API_KEY"),
@@ -155,7 +159,7 @@ def run():
 
     # Create the Compactor once per session. Its state (last-seen token 
     # count) needs to persist across turns, so it lives outside the loop.
-    compactor = Compactor(client) 
+    compactor = Compactor(client, model=MODEL)
 
     try:
         # Load AGENTS.md and assemble the initial message list.       
