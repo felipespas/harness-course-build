@@ -150,7 +150,7 @@ COMPACTION_KEEP_RECENT: int = 3
 # and a low threshold offloads all of them; bash outputs are more
 # variable and a lower threshold makes sense. Same code shape — just
 # a lookup table instead of one constant.
-OFFLOAD_THRESHOLD_TOKENS: int = 500
+OFFLOAD_THRESHOLD_TOKENS: int = 1_000
 
 # When an output IS offloaded, keep this many tokens at the start and
 # at the end. Head + tail captures the case where value lives at
