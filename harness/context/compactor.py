@@ -184,9 +184,10 @@ class Compactor:
     invoked by agent.py between user turns.
     """
 
-    def __init__(self, client: OpenAI):
+    def __init__(self, client: OpenAI, model: str = MODEL):
         # The OpenAI client — reused for the summarization call.
         self._client = client
+        self._model = model
         # Most recent prompt_tokens seen from the model's usage field.
         # Set by agent.py after each completion call.
         self._last_token_count: int = 0
@@ -263,7 +264,7 @@ class Compactor:
         # Step 4: call the model for the summary. No tools passed — this
         # is a text-only call, same pattern as consolidation in 6.2.
         response = self._client.chat.completions.create(
-            model=MODEL,
+            model=self._model,
             messages=summarization_messages,
         )
         summary_text = (response.choices[0].message.content or "").strip()
