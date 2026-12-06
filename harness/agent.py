@@ -2,6 +2,7 @@ import os
 import json
 from dotenv import load_dotenv
 from openai import OpenAI
+from harness.azure_client import azure_configured, create_azure_client
 
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from harness.config import (
     PLAN_REMINDER_INTERVAL,
     RALPH_MAX_CONTINUATIONS,
     RALPH_CONTINUATION_PROMPT,
+    RALPH_EVAL_MODEL,
 )
 
 from harness.sandbox import Sandbox
@@ -45,7 +47,7 @@ from harness.ralph import (
     build_no_goal_refusal,
 )
 
-# Load OPENAI_API_KEY from .env into the environment
+# Load backend settings from .env into the environment.
 load_dotenv()
 
 # The system prompt — read by the model on every turn, because the full
@@ -159,7 +161,11 @@ reply to it and you can continue from there.
 """
 
 # One client, reused for every call
-client = OpenAI()
+if azure_configured():
+    client, MODEL = create_azure_client("AZURE_OPENAI_DEPLOYMENT")
+    RALPH_EVAL_MODEL = MODEL
+else:
+    client = OpenAI()
 
 # <---- NEW HELPER
 def _build_initial_messages() -> list[dict]:                              
@@ -278,7 +284,7 @@ def _run_ralph(client, messages, compactor, goal, continuation_prompt):
         print(f"\nagent > {assistant_text}\n")
 
         # Evaluate whether the goal is met.
-        is_done, reason = is_goal_met(client, goal, messages)
+        is_done, reason = is_goal_met(client, goal, messages, model=RALPH_EVAL_MODEL)
         if is_done:
             print(f"[Ralph] Goal met: {reason}")
             return
@@ -311,7 +317,7 @@ def run():
 
     # Create the Compactor once per session.
     # (from 7.2, unchanged)
-    compactor = Compactor(client)
+    compactor = Compactor(client, model=MODEL)
 
     try:
         messages = _build_initial_messages()

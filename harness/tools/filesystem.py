@@ -29,7 +29,7 @@ def _resolve_path(path: str) -> Path:
 def read(path: str) -> str:
     """Read the contents of a file from the workspace, by path."""
     # Resolve safely, then read the file's text content in one call.
-    return _resolve_path(path).read_text()
+    return _resolve_path(path).read_text(encoding="utf-8")
 
 
 @tool
@@ -62,7 +62,7 @@ def write(path: str, content: str) -> str:
     # Step 2: (existing logic unchanged)
     resolved = _resolve_path(path)
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    resolved.write_text(content)
+    resolved.write_text(content, encoding="utf-8")
     return f"wrote {path}"
 
 

@@ -45,7 +45,9 @@ def _summarize_recent(messages: list, max_chars: int = 2000) -> str:
     return combined or "(no recent assistant messages)"
 
 
-def _semantic_check(client, goal: str, messages: list) -> tuple[bool, str]:
+def _semantic_check(
+    client, goal: str, messages: list, model: str = RALPH_EVAL_MODEL
+) -> tuple[bool, str]:
     """Ask the model whether the goal has been met.
 
     Returns (is_done, reason). Reason is for logging/debugging.
@@ -60,7 +62,7 @@ def _semantic_check(client, goal: str, messages: list) -> tuple[bool, str]:
     )
 
     response = client.chat.completions.create(
-        model=RALPH_EVAL_MODEL,
+        model=model,
         messages=[{"role": "user", "content": prompt}],
     )
 
@@ -77,7 +79,9 @@ def _semantic_check(client, goal: str, messages: list) -> tuple[bool, str]:
     return True, "eval response malformed"
 
 
-def is_goal_met(client, goal: str, messages: list) -> tuple[bool, str]:
+def is_goal_met(
+    client, goal: str, messages: list, model: str = RALPH_EVAL_MODEL
+) -> tuple[bool, str]:
     """Two-stage evaluation: plan-check first, semantic check second.
 
     Returns (is_done, reason). Reason is for logging/debugging.
@@ -88,7 +92,7 @@ def is_goal_met(client, goal: str, messages: list) -> tuple[bool, str]:
         return False, "plan.md has open items"
 
     # Stage 2: expensive check. Plan claims completion; verify semantically.
-    return _semantic_check(client, goal, messages)
+    return _semantic_check(client, goal, messages, model=model)
 
 
 def should_fire(goal: str | None) -> bool:
