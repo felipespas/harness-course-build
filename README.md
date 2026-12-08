@@ -48,6 +48,9 @@ offloading remain unchanged.
 Planning support is preserved: the `update_plan` tool, session-start plan
 injection, periodic reminders, and protection against direct plan overwrites
 retain this branch's behavior.
+Plan reads and writes use UTF-8 explicitly on every platform. Updates write a
+temporary file before atomically replacing the plan, so failed writes preserve
+the previous tasks, notes, and log.
 
 Ralph's semantic evaluator uses the configured Foundry chat deployment.
 Its plan-first check, continuation cap, and fresh-context

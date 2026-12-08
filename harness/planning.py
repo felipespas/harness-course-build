@@ -14,6 +14,7 @@ The model owns two things:
 
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from harness.config import (
     PLAN_FILENAME,
@@ -149,7 +150,7 @@ def has_open_items() -> bool:
     path = _plan_path()
     if not path.exists():
         return False
-    tasks = _parse_tasks(path.read_text())
+    tasks = _parse_tasks(path.read_text(encoding="utf-8"))
     return any(t["status"] != "done" for t in tasks)
 
 
@@ -163,7 +164,7 @@ def load_plan_for_injection() -> str | None:
     if not path.exists():
         return None
 
-    content = path.read_text()
+    content = path.read_text(encoding="utf-8")
     if len(content) > PLAN_INJECTION_MAX_CHARS:
         truncated = content[:PLAN_INJECTION_MAX_CHARS]
         return truncated + f"\n\n[Truncated at {PLAN_INJECTION_MAX_CHARS} chars]"
@@ -212,7 +213,7 @@ def update_plan(task: str, status: str, notes: str | None = None) -> str:
 
     # Step 2: load the existing plan or bootstrap a new one.
     if path.exists():
-        existing_text = path.read_text()
+        existing_text = path.read_text(encoding="utf-8")
         goal = _extract_goal(existing_text)
         tasks = _parse_tasks(existing_text)
         log_entries = _extract_log(existing_text)
@@ -244,6 +245,18 @@ def update_plan(task: str, status: str, notes: str | None = None) -> str:
 
     # Step 4: render and write. The render is deterministic — every plan
     # written by update_plan is in the harness's canonical format.
-    path.write_text(_render_plan(goal, tasks, log_entries))
+    # Replace only after a complete write, so failures leave the old plan intact.
+    content = _render_plan(goal, tasks, log_entries)
+    temporary = NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent,
+        prefix=f".{path.name}.", suffix=".tmp", delete=False,
+    )
+    temporary_path = Path(temporary.name)
+    try:
+        with temporary:
+            temporary.write(content)
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
 
     return f"[update_plan] {action}"
