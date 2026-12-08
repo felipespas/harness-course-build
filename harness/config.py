@@ -105,7 +105,7 @@ RAG_INDEX_PATH: str = ".rag_index"
 
 # OpenAI's embedding model. text-embedding-3-small is cheap
 # (~$0.02 per 1M tokens) and good enough for most retrieval tasks.
-RAG_EMBEDDING_MODEL: str = "text-embedding-3-small"
+RAG_EMBEDDING_MODEL: str = "text-embedding-ada-002"
 
 # Target chunk size in tokens (approximate). Balances retrieval precision
 # (smaller = more precise hits) against context per hit (larger = more
@@ -150,14 +150,14 @@ COMPACTION_KEEP_RECENT: int = 3
 # and a low threshold offloads all of them; bash outputs are more
 # variable and a lower threshold makes sense. Same code shape — just
 # a lookup table instead of one constant.
-OFFLOAD_THRESHOLD_TOKENS: int = 1_000
+OFFLOAD_THRESHOLD_TOKENS: int = 500
 
 # When an output IS offloaded, keep this many tokens at the start and
 # at the end. Head + tail captures the case where value lives at
 # either end (setup lines vs. summary lines). The middle is where
 # bulk log output usually sits — that's what we send to disk.
-OFFLOAD_HEAD_TOKENS: int = 300
-OFFLOAD_TAIL_TOKENS: int = 300
+OFFLOAD_HEAD_TOKENS: int = 200
+OFFLOAD_TAIL_TOKENS: int = 200
 
 # -- Planning support -- 
 # The name of the plan file inside the workspace. Kept as a constant
@@ -194,11 +194,13 @@ PLAN_INJECTION_MAX_CHARS: int = 5000
 # the cap prematurely.
 RALPH_MAX_CONTINUATIONS: int = 10
 
-# The synthetic user message injected when Ralph forces continuation.
-# Chosen to be minimal — the agent already sees the plan via
-# session-start injection, so "continue" is enough to kick off the
-# next ReAct loop iteration.
-RALPH_CONTINUATION_PROMPT: str = "continue"
+# Default execution goal for /ralph, sent before the first iteration and
+# after each context reset. The evaluator checks this same goal.
+RALPH_CONTINUATION_PROMPT: str = (
+    "Execute the current plan to completion. The planning-only phase is over; "
+    "this instruction authorizes execution of the plan. Preserve completed "
+    "work, finish remaining tasks, and verify the results."
+)
 
 # Model used for Ralph's semantic evaluation. Same as MODEL by default;
 # separated in case you want to use a cheaper/faster model for
@@ -210,7 +212,7 @@ RALPH_EVAL_MODEL: str = MODEL
 # prefix) makes Ralph's parsing trivial.
 RALPH_EVAL_PROMPT: str = """You are evaluating whether an agent has completed a user's task.
 
-Original user goal:
+Current execution goal:
 {goal}
 
 Current plan state (from plan.md):
