@@ -12,7 +12,8 @@ venv/
 env/
 
 # Editor / OS noise
-.vscode/
+.vscode/*
+!.vscode/launch.json
 .idea/
 .DS_Store
 
@@ -20,3 +21,5 @@ env/
 workspace/
 .rag_index
 .harness/
+az-login.ps1
+.$harness.drawio.bkp

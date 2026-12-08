@@ -17,6 +17,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import OpenAI
+from harness.azure_client import azure_configured, create_azure_client
 
 # Load .env before any module-level OpenAI() instantiation. This module
 # is imported by harness/tools/__init__.py before agent.py's own
@@ -178,7 +179,10 @@ def _run_subagent_react_loop(
 # Client is instantiated fresh per spawn_subagent call. Sharing the
 # parent's client would work too, but instantiation is cheap and this
 # keeps the subagent's execution self-contained.
-_client = OpenAI()
+if azure_configured():
+    _client, MODEL = create_azure_client("AZURE_OPENAI_DEPLOYMENT")
+else:
+    _client = OpenAI()
 
 
 @tool
