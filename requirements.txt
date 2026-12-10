@@ -4,3 +4,4 @@ docker>=7.0
 tavily-python>=0.5
 chromadb>=0.5
 azure-identity>=1.17.0
+langsmith==0.1.147

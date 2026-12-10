@@ -3,6 +3,7 @@ import json
 from dotenv import load_dotenv
 from openai import OpenAI
 from harness.azure_client import azure_configured, create_azure_client
+from langsmith.wrappers import wrap_openai
 
 from pathlib import Path
 
@@ -166,6 +167,7 @@ if azure_configured():
     RALPH_EVAL_MODEL = MODEL
 else:
     client = OpenAI()
+client = wrap_openai(OpenAI())
 
 # <---- NEW HELPER
 def _build_initial_messages() -> list[dict]:                              
