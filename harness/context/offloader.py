@@ -113,7 +113,7 @@ def maybe_offload(tool_name: str, result: str) -> str:
     try:
         offload_path = _make_offload_path(tool_name)
         offload_path.parent.mkdir(parents=True, exist_ok=True)
-        offload_path.write_text(result)
+        offload_path.write_text(result, encoding="utf-8")
     except Exception as e:
         print(f"[offloader] Write failed: {type(e).__name__}: {e}. Passing result through.")
         return result

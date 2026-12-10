@@ -17,6 +17,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import OpenAI
+from harness.azure_client import azure_configured, create_azure_client
 from langsmith.wrappers import wrap_openai
 from langsmith import traceable
 
@@ -180,6 +181,10 @@ def _run_subagent_react_loop(
 # Client is instantiated fresh per spawn_subagent call. Sharing the
 # parent's client would work too, but instantiation is cheap and this
 # keeps the subagent's execution self-contained.
+if azure_configured():
+    _client, MODEL = create_azure_client("AZURE_OPENAI_DEPLOYMENT")
+else:
+    _client = OpenAI()
 _client = wrap_openai(OpenAI())
 
 

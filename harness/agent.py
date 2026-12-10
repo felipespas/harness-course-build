@@ -2,6 +2,7 @@ import os
 import json
 from dotenv import load_dotenv
 from openai import OpenAI
+from harness.azure_client import azure_configured, create_azure_client
 from langsmith.wrappers import wrap_openai
 
 from pathlib import Path
@@ -17,6 +18,7 @@ from harness.config import (
     PLAN_REMINDER_INTERVAL,
     RALPH_MAX_CONTINUATIONS,
     RALPH_CONTINUATION_PROMPT,
+    RALPH_EVAL_MODEL,
 )
 
 from harness.sandbox import Sandbox
@@ -46,7 +48,7 @@ from harness.ralph import (
     build_no_goal_refusal,
 )
 
-# Load OPENAI_API_KEY from .env into the environment
+# Load backend settings from .env into the environment.
 load_dotenv()
 
 # The system prompt — read by the model on every turn, because the full
@@ -160,6 +162,11 @@ reply to it and you can continue from there.
 """
 
 # One client, reused for every call
+if azure_configured():
+    client, MODEL = create_azure_client("AZURE_OPENAI_DEPLOYMENT")
+    RALPH_EVAL_MODEL = MODEL
+else:
+    client = OpenAI()
 client = wrap_openai(OpenAI())
 
 # <---- NEW HELPER
@@ -191,6 +198,89 @@ def _build_initial_messages() -> list[dict]:
 
     return messages
 
+def _create_react_completion(client, messages: list, compactor: Compactor, *, tool_choice="auto"):
+    """Request a usable ReAct reply, retrying transient empty completions.
+
+    Added after an empty reply following a ``remember`` tool call exposed
+    a termination bug: the loop treated the absence of tool calls as a
+    final answer, then the caller raised because no text was available.
+    This helper requires tool calls or non-whitespace text before returning.
+
+    Makes at most three requests, adding a temporary system reminder to
+    retry requests because resending identical history may yield another
+    empty reply. The reminder asks for a non-empty response using existing
+    tool results, without redispatching completed tools. It is not retained
+    in conversation history or duplicated across retries. Tool choice is
+    preserved, including disabled tools for forced budget summaries.
+    Records token usage for every response and logs retry diagnostics.
+
+    Args:
+        client: Chat Completions client used to request the next reply.
+        messages: Current conversation history; retries use a copy with a
+            reminder, leaving this list unchanged.
+        compactor: Tracks prompt-token usage, including empty responses.
+        tool_choice: Tool selection mode, or ``"none"`` for budget summaries.
+
+    Returns:
+        The assistant message containing tool calls or non-whitespace text.
+
+    Raises:
+        RuntimeError: If no choices are returned, the model refuses, an empty
+            reply is filtered or token-limited, or all attempts return empty
+            content. API errors propagate without being caught here.
+    """
+    max_attempts = 3
+    request_messages = messages
+    for attempt in range(1, max_attempts + 1):
+        response = client.chat.completions.create(
+            model=MODEL,
+            messages=request_messages,
+            tools=registry.get_schemas(),
+            tool_choice=tool_choice,
+        )
+        if response.usage:
+            compactor.record_token_usage(response.usage.prompt_tokens)
+        if not response.choices:
+            raise RuntimeError("Model returned no completion choices.")
+
+        choice = response.choices[0]
+        message = choice.message
+        if message.refusal:
+            raise RuntimeError(f"Model refused the request: {message.refusal}")
+        if message.tool_calls or (message.content and message.content.strip()):
+            return message
+
+        details = (
+            f"finish_reason={choice.finish_reason!r}, "
+            f"completion_tokens={response.usage.completion_tokens if response.usage else None}"
+        )
+        if choice.finish_reason in {"content_filter", "length"}:
+            raise RuntimeError(f"Model returned empty content ({details}).")
+        if attempt == max_attempts:
+            raise RuntimeError(
+                f"Model returned empty content after {max_attempts} attempts ({details})."
+            )
+        reminder = (
+            "Your previous response contained no text or tool calls. "
+            "A non-empty response is required. Continue from the existing "
+            "conversation and tool results; do not repeat completed tool calls. "
+        )
+        if tool_choice == "none":
+            reminder += "Tools are disabled. Provide the requested summary now."
+        else:
+            reminder += (
+                "If the user's request is complete, respond directly to the user. "
+                "Otherwise, make the next necessary tool call within the original "
+                "request's scope."
+            )
+        request_messages = messages + [{"role": "system", "content": reminder}]
+        print(
+            f"[Model returned empty content ({details}); "
+            f"retrying {attempt}/{max_attempts - 1} with a response reminder. "
+            "Completed tools will not be rerun.]"
+        )
+
+
 # <---- NEW HELPER
 def _run_react_loop(client, messages: list, compactor: Compactor):        
     """Run the ReAct loop until a polite stop or step budget hit.
@@ -208,15 +298,7 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
     """
     step_count = 0
     while True:
-        response = client.chat.completions.create(
-            model=MODEL,
-            messages=messages,
-            tools=registry.get_schemas(),
-        )
-        if response.usage:
-            compactor.record_token_usage(response.usage.prompt_tokens)
-
-        message = response.choices[0].message
+        message = _create_react_completion(client, messages, compactor)
 
         # Polite stop: no tool calls, model produced text.
         if not message.tool_calls:
@@ -225,15 +307,9 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
         # Step budget hit: force a summary and return the summary message.
         if step_count >= STEP_BUDGET:
             messages.append({"role": "system", "content": BUDGET_HIT_MESSAGE})
-            summary_response = client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                tools=registry.get_schemas(),
-                tool_choice="none",
+            return _create_react_completion(
+                client, messages, compactor, tool_choice="none",
             )
-            if summary_response.usage:
-                compactor.record_token_usage(summary_response.usage.prompt_tokens)
-            return summary_response.choices[0].message
 
         # Continue: append the tool_calls message, dispatch each call, append results.
         messages.append(message)
@@ -248,20 +324,26 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
         step_count += 1
 
 # <---- NEW HELPER
-def _run_ralph(client, messages, compactor, goal, continuation_prompt):   
+def _run_ralph(client, messages, compactor, goal):
     """Run Ralph until the goal is met or the continuation cap is hit.
+
+    The command's execution goal supersedes earlier planning-only requests.
+    Send it before the first iteration, preserve it across context resets,
+    and use it unchanged for completion checks so execution and evaluation
+    cannot drift toward different tasks.
 
     Called by the /ralph command handler. Each iteration:
     1. Runs the ReAct loop
     2. Prints the assistant response
     3. Evaluates whether the goal is met (plan-check + semantic check)
     4. If not met, rebuilds context from scratch and injects the
-       continuation prompt as a fresh user message
+       execution goal as a fresh user message
 
     Guarantees clean handoff back to the caller — the caller can
     resume the normal REPL loop without any leftover Ralph state.
     """
     continuation_count = 0
+    messages.append({"role": "user", "content": goal})
     while True:
         # Run one full ReAct loop cycle.
         message = _run_react_loop(client, messages, compactor)
@@ -279,7 +361,7 @@ def _run_ralph(client, messages, compactor, goal, continuation_prompt):
         print(f"\nagent > {assistant_text}\n")
 
         # Evaluate whether the goal is met.
-        is_done, reason = is_goal_met(client, goal, messages)
+        is_done, reason = is_goal_met(client, goal, messages, model=RALPH_EVAL_MODEL)
         if is_done:
             print(f"[Ralph] Goal met: {reason}")
             return
@@ -294,11 +376,10 @@ def _run_ralph(client, messages, compactor, goal, continuation_prompt):
 
         # Rebuild context from scratch — attention reset.
         # Persistent state (plan.md, AGENTS.md) survives via
-        # _build_initial_messages. Inject the continuation prompt
-        # (either the default or the user's override) as a user message.
+        # _build_initial_messages. Reinject the same execution goal.
         messages.clear()
         messages.extend(_build_initial_messages())
-        messages.append({"role": "user", "content": continuation_prompt})
+        messages.append({"role": "user", "content": goal})
 
 
 def run():
@@ -312,7 +393,7 @@ def run():
 
     # Create the Compactor once per session.
     # (from 7.2, unchanged)
-    compactor = Compactor(client)
+    compactor = Compactor(client, model=MODEL)
 
     try:
         messages = _build_initial_messages()
@@ -324,7 +405,7 @@ def run():
 		# <---- NEW SESSION STATE
 				
         # Track the most recent substantive user input.                   
-        # Used as the goal when /ralph is invoked. Non-command user
+        # Used to check that /ralph has a prior task. Non-command user
         # messages update this; command messages (/ralph, /compact,
         # quit, exit) do not. Starts as None — /ralph is refused
         # until a real task has been sent.
@@ -371,48 +452,46 @@ def run():
 						
             # /ralph command handling.                                    
             # Syntax:
-            #   /ralph               -> use default continuation prompt
-            #   /ralph <instruction> -> use <instruction> as continuation prompt
+            #   /ralph               -> execute the current plan
+            #   /ralph <instruction> -> use <instruction> as the execution goal
             #
             # Refuses in two cases:
             #   (a) no plan.md exists (need a plan for the fast-path check)
-            #   (b) no substantive input has been sent (no goal to evaluate against)
+            #   (b) no substantive input has been sent (no prior task)
             if user_input == "/ralph" or user_input.startswith("/ralph "):
                 # Guard 1: refuse if no plan exists.
                 if load_plan_for_injection() is None:
                     print(build_no_plan_refusal())
                     continue
 
-                # Guard 2: refuse if no substantive input to serve as goal.
+                # Guard 2: refuse if no prior substantive task was sent.
                 if not ralph_should_fire(last_substantive_input):
                     print(build_no_goal_refusal())
                     continue
 
-                # Parse optional per-invocation continuation prompt.
+                # Select one goal for both execution and evaluation.
                 if user_input == "/ralph":
-                    continuation_prompt = RALPH_CONTINUATION_PROMPT
+                    goal = RALPH_CONTINUATION_PROMPT
                 else:
-                    continuation_prompt = user_input[len("/ralph "):].strip()
-                    if not continuation_prompt:
-                        continuation_prompt = RALPH_CONTINUATION_PROMPT
+                    goal = user_input[len("/ralph "):].strip()
+                    if not goal:
+                        goal = RALPH_CONTINUATION_PROMPT
 
                 # Hand execution to Ralph. This runs the ReAct loop
                 # repeatedly with forced continuations until the goal
-                # is met or the cap is hit. Uses last_substantive_input
-                # as the goal — the plan.md contents are read fresh
+                # is met or the cap is hit. The plan.md contents are read fresh
                 # inside is_goal_met each iteration.
                 _run_ralph(
                     client,
                     messages,
                     compactor,
-                    goal=last_substantive_input,
-                    continuation_prompt=continuation_prompt,
+                    goal=goal,
                 )
                 continue
 						
 			# <---- MODIFIED (added last_substantive_input tracking)
             # 3. Regular user input (not a command).                      
-            # Update last_substantive_input so /ralph can use it as goal.
+            # Record that a substantive task exists for the /ralph guard.
             last_substantive_input = user_input
             messages.append({"role": "user", "content": user_input})
 
